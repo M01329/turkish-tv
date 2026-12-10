@@ -161,6 +161,15 @@ def probe(url):
 # ---------------------------------------------------------------- main
 
 def main():
+    # Probe mode, used by the Claude workflow:
+    #   python3 bot/check_playlist.py probe URL [URL ...]  -> "OK url" / "FAIL url"
+    if len(sys.argv) > 2 and sys.argv[1] == "probe":
+        urls = sys.argv[2:]
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            for url, ok in zip(urls, pool.map(probe, urls)):
+                print(("OK   " if ok else "FAIL ") + url)
+        return 0
+
     playlist_path = sys.argv[1] if len(sys.argv) > 1 else "turkish-tv.m3u"
     reference_src = os.environ.get("REFERENCE_FILE")
 

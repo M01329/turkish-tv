@@ -1,4 +1,4 @@
-name: Check playlist
+name: Check playlist (Claude)
 
 on:
   schedule:
@@ -8,57 +8,77 @@ on:
 permissions:
   contents: write
   issues: write
+  id-token: write
 
 concurrency:
   group: check-playlist
   cancel-in-progress: false
 
+env:
+  # Newest Claude model. Change it here if you want a different one.
+  CLAUDE_MODEL: claude-fable-5-2
+
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Test streams and fix broken ones
-        env:
-          RESULT_FILE: ${{ runner.temp }}/bot-result.json
-        run: python3 bot/check_playlist.py turkish-tv.m3u
+      - name: Download iptv-org's Turkish list
+        run: curl -fsSL https://raw.githubusercontent.com/iptv-org/iptv/master/streams/tr.m3u -o "$RUNNER_TEMP/reference-tr.m3u"
 
-      - name: Keep the TV app's offline copy in sync
-        run: cp turkish-tv.m3u tizen-app/playlist.m3u
-
-      - name: Commit and push changes
-        env:
-          RESULT_FILE: ${{ runner.temp }}/bot-result.json
-        run: |
-          if git diff --quiet; then
-            echo "No changes."
-            exit 0
-          fi
-          names=$(python3 -c "import json,os; r=json.load(open(os.environ['RESULT_FILE'])); print(', '.join(c['name'] for c in r['changed']))")
-          git config user.name "playlist-bot"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add turkish-tv.m3u tizen-app/playlist.m3u
-          git commit -m "Fix stream URLs: ${names}"
-          git push
-
-      - name: Open, update or close the "Broken channels" issue
+      - name: Claude checks and fixes the playlist
+        uses: anthropics/claude-code-action@v1
         env:
           GH_TOKEN: ${{ github.token }}
-          RESULT_FILE: ${{ runner.temp }}/bot-result.json
-        run: |
-          title="Broken channels"
-          dead=$(python3 -c "import json,os; print(len(json.load(open(os.environ['RESULT_FILE']))['dead']))")
-          python3 -c "import json,os; print(json.load(open(os.environ['RESULT_FILE']))['report'])" > "$RUNNER_TEMP/report.md"
-          number=$(gh issue list --state open --search "in:title \"$title\"" --json number,title \
-                     --jq ".[] | select(.title == \"$title\") | .number" | head -n1)
-          if [ "$dead" -gt 0 ]; then
-            if [ -z "$number" ]; then
-              gh issue create --title "$title" --body-file "$RUNNER_TEMP/report.md"
-            else
-              gh issue edit "$number" --body-file "$RUNNER_TEMP/report.md"
-            fi
-          elif [ -n "$number" ]; then
-            gh issue close "$number" --comment "All channels are working again."
-          fi
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ github.token }}
+          claude_args: >-
+            --model ${{ env.CLAUDE_MODEL }}
+            --max-turns 80
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(python3 bot/check_playlist.py:*),Bash(curl:*),Bash(grep:*),Bash(cp:*),Bash(git:*),Bash(gh issue:*)"
+          prompt: |
+            You are the daily maintenance bot for a Turkish IPTV playlist in this repository.
+            A family in the Netherlands watches it on a Samsung TV, which loads
+            https://raw.githubusercontent.com/M01329/turkish-tv/main/turkish-tv.m3u
+
+            Files:
+            - turkish-tv.m3u: our playlist. Keep the file name, the #EXTM3U header line and every
+              #EXTINF line (tvg-id, group-title, channel name) and the channel order exactly as they are.
+              You may only change URL lines.
+            - ${{ runner.temp }}/reference-tr.m3u: today's copy of iptv-org's Turkish list
+              (iptv-org's own bot health-checks it daily).
+            - Stream tester: `python3 bot/check_playlist.py probe URL [URL ...]` prints OK or FAIL for each
+              URL. It checks that the playlist and its first video part really load. Test many URLs in one call.
+
+            Steps:
+            1. Read turkish-tv.m3u and test every channel URL with the stream tester.
+            2. For each channel, find its tvg-id in the reference list.
+               - If our URL works and is still in the reference list (ignore the ?query part), leave it.
+               - Otherwise (it fails, or iptv-org dropped it), collect the other reference URLs for the
+                 same tvg-id, test them, and replace our URL with the best one that tests OK.
+                 Prefer the broadcaster's own servers (medya.trt.com.tr, turknet.ercdn.net, daioncdn.net,
+                 mncdn.com, mediatriple.net, the channel's own domain), then entries without [Not 24/7],
+                 then https, then higher resolution.
+               - Never use a URL whose #EXTINF says [Geo-blocked], a URL that needs #EXTVLCOPT/#KODIPROP
+                 lines, or pirate relays: workers.dev, vavoo, raw.githubusercontent.com, onrender.com,
+                 bare IP addresses, or anything with a username/password in it.
+               - Never replace a working URL with one that failed the test. If nothing acceptable tests OK,
+                 keep the old line and report the channel as broken.
+            3. Do not add or remove channels. Never add paid channels (beIN Sports, S Sport, Tivibu Spor,
+               Digiturk, D-Smart, FX, Disney, NatGeo, Cartoon Network, DMAX).
+            4. If you changed anything: run `cp turkish-tv.m3u tizen-app/playlist.m3u`, then commit both files
+               to main with the message "Fix stream URLs: <changed channel names>" and `git push`.
+               Set the commit author first: `git config user.name playlist-bot` and
+               `git config user.email 41898282+github-actions[bot]@users.noreply.github.com`.
+               If nothing changed, do not commit.
+            5. Issue for broken channels: look for an open issue titled exactly "Broken channels"
+               (`gh issue list --state open`). If some channels are broken with no working replacement,
+               create that issue or edit its body (`gh issue create` / `gh issue edit`) to list them with
+               their URLs. If none are broken and the issue is open, close it with a short comment.
+            6. Finish with a short English summary: which channels were fixed (old -> new URL), which are
+               broken with no replacement, or that everything works.
