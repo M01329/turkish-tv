@@ -7,8 +7,10 @@ For every channel in our playlist:
   2. Look the channel up by tvg-id in iptv-org's Turkish list
      (iptv-org's own bot health-checks that list every day).
   3. If our URL is broken, or iptv-org has dropped it, try the other iptv-org
-     URLs for the same tvg-id, best first, and switch to the first one that
-     really works. If none works, keep the old line and report it.
+     URLs for the same tvg-id and switch to one that really works. When more
+     than one works, a free GitHub Models AI (no API key needed) picks the
+     best; if the AI is unavailable, the built-in ranking decides.
+     If none works, keep the old line and report it.
 
 Only the URL lines change. Channel names, tvg-ids, groups, order and the
 #EXTM3U header stay exactly as they are. No channels are ever added.
@@ -158,6 +160,60 @@ def probe(url):
         return False
 
 
+# ---------------------------------------------------------------- AI choice
+
+AI_ENDPOINT = os.environ.get(
+    "AI_ENDPOINT", "https://models.github.ai/inference/chat/completions")
+
+
+def ai_pick(name, tid, old_url, reason, working):
+    """Ask a free GitHub Models AI to choose among links that already passed
+    the stream test and the safety rules. Returns an index into `working`,
+    or None (then the caller falls back to the built-in ranking)."""
+    token = os.environ.get("GITHUB_TOKEN")
+    model = os.environ.get("AI_MODEL", "openai/gpt-4.1")
+    if not token:
+        return None
+    options = "\n".join(
+        f"{i}: {e['url']}  [{e['name']}]" for i, e in enumerate(working)
+    )
+    prompt = (
+        "You maintain a Turkish IPTV playlist watched on a Samsung TV in the Netherlands.\n"
+        f"Channel: {name} (tvg-id {tid})\n"
+        f"Current link ({reason}): {old_url}\n\n"
+        "These replacement links all passed a live stream test just now:\n"
+        f"{options}\n\n"
+        "Pick the most reliable one for long-term use. Prefer the broadcaster's own "
+        "servers or official CDNs (e.g. medya.trt.com.tr, turknet.ercdn.net, daioncdn.net, "
+        "mncdn.com, mediatriple.net, the channel's own domain) over third-party sites, "
+        "links without [Not 24/7], https, and higher resolution, and a link that is the "
+        "same channel (not a regional or different feed).\n"
+        "Answer with only the number of your choice."
+    )
+    body = json.dumps({
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0,
+        "max_tokens": 5,
+    }).encode()
+    req = urllib.request.Request(AI_ENDPOINT, data=body, headers={
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            data = json.load(resp)
+        answer = data["choices"][0]["message"]["content"]
+        m = re.search(r"\d+", answer)
+        if m and int(m.group()) < len(working):
+            return int(m.group())
+        print(f"  AI gave an unusable answer for {name}: {answer!r}")
+    except Exception as exc:  # rate limit, outage, model renamed...
+        print(f"  AI not available for {name} ({exc}); using built-in ranking.")
+    return None
+
+
 # ---------------------------------------------------------------- main
 
 def main():
@@ -215,11 +271,25 @@ def main():
              if is_acceptable(e) and strip_query(e["url"]) != strip_query(url)),
             key=rank,
         )
-        replacement = next((e["url"] for e in candidates if probe(e["url"])), None)
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(probe, [e["url"] for e in candidates]))
+        working = [e for e, good in zip(candidates, results) if good]
+
+        replacement, chosen_by = None, ""
+        if len(working) == 1:
+            replacement, chosen_by = working[0]["url"], "only working link"
+        elif working:
+            pick = ai_pick(name, tid, url, reason, working)
+            if pick is None:
+                replacement, chosen_by = working[0]["url"], "built-in ranking"
+            else:
+                replacement = working[pick]["url"]
+                chosen_by = f"AI ({os.environ.get('AI_MODEL', 'openai/gpt-4.1')})"
 
         if replacement:
             lines[idx] = replacement
-            changed.append({"name": name, "reason": reason, "old": url, "new": replacement})
+            changed.append({"name": name, "reason": reason, "old": url,
+                            "new": replacement, "chosen_by": chosen_by})
         elif ok:
             # Still works, just no longer listed: keep it, nothing better found.
             kept.append(name)
@@ -235,7 +305,8 @@ def main():
                   f"{len(changed)} fixed, {len(dead)} broken with no working replacement.")
     if changed:
         report += ["", "### Fixed"]
-        report += [f"- **{c['name']}** ({c['reason']}): `{c['old']}` → `{c['new']}`" for c in changed]
+        report += [f"- **{c['name']}** ({c['reason']}; chosen by {c['chosen_by']}): "
+                   f"`{c['old']}` → `{c['new']}`" for c in changed]
     if dead:
         report += ["", "### Not working, no replacement found"]
         report += [f"- **{d['name']}**: `{d['url']}`" for d in dead]

@@ -4,16 +4,14 @@
   Playlist link: https://raw.githubusercontent.com/M01329/turkish-tv/main/turkish-tv.m3u
 - `tizen-app/` — the Samsung TV app. Install guide: [tizen-app/INSTALL.md](tizen-app/INSTALL.md)
 
-## Playlist bot (Claude)
+## Playlist bot
 
-A GitHub Actions workflow (`.github/workflows/check-playlist.yml`) runs Claude (model `claude-fable-5-2`, set at the top of the file) every day at 02:00 (Amsterdam time; 03:00 in summer). Claude:
+A GitHub Actions workflow (`.github/workflows/check-playlist.yml`) runs `bot/check_playlist.py` every day at 02:00 (Amsterdam time; 03:00 in summer). No API key or setup is needed. It:
 
-1. tests every stream in `turkish-tv.m3u` with `bot/check_playlist.py probe` (the playlist and its first video part must load);
+1. tests every stream in `turkish-tv.m3u` (the playlist and its first video part must load);
 2. compares each one with iptv-org's daily-checked Turkish list;
-3. replaces a broken or dropped link with the best iptv-org link for the same channel that really works. It prefers the broadcaster's own servers and never uses geo-blocked links, pirate relays or IP-address links;
+3. replaces a broken or dropped link with an iptv-org link for the same channel that really works. It never uses geo-blocked links, links that need special headers, pirate relays or IP-address links. When several links work, a free GitHub Models AI (`openai/gpt-4.1`, set at the top of the workflow) picks the most reliable one. If the AI is unavailable, the bot's own ranking decides (broadcaster servers first);
 4. commits the fix (and copies it to `tizen-app/playlist.m3u`);
 5. opens a **Broken channels** issue when a channel has no working replacement, and closes it once everything works again.
 
-**Setup (once):** add your Anthropic API key as a repository secret named `ANTHROPIC_API_KEY` (Settings → Secrets and variables → Actions → New repository secret). Get a key at https://console.anthropic.com.
-
-Run it by hand: **Actions → Check playlist (Claude) → Run workflow**.
+Run it by hand: **Actions → Check playlist → Run workflow**.
