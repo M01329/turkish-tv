@@ -1,5 +1,17 @@
 # Türk TV
 
-- `turkish-tv.m3u` — the channel list (checked and fixed automatically every Sunday).
+- `turkish-tv.m3u` — the channel list (checked and fixed automatically every day at 02:00 by the bot in `bot/`).
   Playlist link: https://raw.githubusercontent.com/M01329/turkish-tv/main/turkish-tv.m3u
 - `tizen-app/` — the Samsung TV app. Install guide: [tizen-app/INSTALL.md](tizen-app/INSTALL.md)
+
+## Playlist bot
+
+A GitHub Actions workflow (`.github/workflows/check-playlist.yml`) runs `bot/check_playlist.py` every day at 02:00 (Amsterdam time; 03:00 in summer). It:
+
+1. tests every stream in `turkish-tv.m3u` (the playlist and its first video part must load);
+2. compares it with iptv-org's daily-checked Turkish list;
+3. replaces a broken or dropped link with the first iptv-org link for the same channel that really works. It prefers the broadcaster's own servers and never uses geo-blocked links, links that need special headers, pirate relays or IP-address links;
+4. commits the fix (and copies it to `tizen-app/playlist.m3u`);
+5. opens a **Broken channels** issue when a channel has no working replacement, and closes it once everything works again.
+
+Run it by hand: **Actions → Check playlist → Run workflow**.

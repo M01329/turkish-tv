@@ -1,0 +1,64 @@
+name: Check playlist
+
+on:
+  schedule:
+    - cron: "0 1 * * *"   # every day 01:00 UTC = 02:00 Amsterdam (03:00 in summer)
+  workflow_dispatch:       # "Run workflow" button on the Actions tab
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: check-playlist
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test streams and fix broken ones
+        env:
+          RESULT_FILE: ${{ runner.temp }}/bot-result.json
+        run: python3 bot/check_playlist.py turkish-tv.m3u
+
+      - name: Keep the TV app's offline copy in sync
+        run: cp turkish-tv.m3u tizen-app/playlist.m3u
+
+      - name: Commit and push changes
+        env:
+          RESULT_FILE: ${{ runner.temp }}/bot-result.json
+        run: |
+          if git diff --quiet; then
+            echo "No changes."
+            exit 0
+          fi
+          names=$(python3 -c "import json,os; r=json.load(open(os.environ['RESULT_FILE'])); print(', '.join(c['name'] for c in r['changed']))")
+          git config user.name "playlist-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add turkish-tv.m3u tizen-app/playlist.m3u
+          git commit -m "Fix stream URLs: ${names}"
+          git push
+
+      - name: Open, update or close the "Broken channels" issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT_FILE: ${{ runner.temp }}/bot-result.json
+        run: |
+          title="Broken channels"
+          dead=$(python3 -c "import json,os; print(len(json.load(open(os.environ['RESULT_FILE']))['dead']))")
+          python3 -c "import json,os; print(json.load(open(os.environ['RESULT_FILE']))['report'])" > "$RUNNER_TEMP/report.md"
+          number=$(gh issue list --state open --search "in:title \"$title\"" --json number,title \
+                     --jq ".[] | select(.title == \"$title\") | .number" | head -n1)
+          if [ "$dead" -gt 0 ]; then
+            if [ -z "$number" ]; then
+              gh issue create --title "$title" --body-file "$RUNNER_TEMP/report.md"
+            else
+              gh issue edit "$number" --body-file "$RUNNER_TEMP/report.md"
+            fi
+          elif [ -n "$number" ]; then
+            gh issue close "$number" --comment "All channels are working again."
+          fi
