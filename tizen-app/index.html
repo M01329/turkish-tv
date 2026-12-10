@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1920, user-scalable=no">
+<title>Türk TV</title>
+<link rel="stylesheet" href="css/style.css">
+<script src="$WEBAPIS/webapis/webapis.js"></script>
+</head>
+<body>
+<div id="stage" class="mode-guide">
+
+  <!-- Video area: native Samsung player draws underneath; <video> is only used outside the TV -->
+  <div id="screen">
+    <video id="video" playsinline></video>
+    <div id="screen-msg"></div>
+    <div id="spinner"></div>
+  </div>
+
+  <header id="topbar">
+    <div class="brand"><span class="brand-mark"></span>Türk TV</div>
+    <div class="clock"><span id="date"></span><span id="time"></span></div>
+  </header>
+
+  <nav id="cats"></nav>
+
+  <section id="list-wrap">
+    <ul id="list"></ul>
+  </section>
+
+  <aside id="info">
+    <div class="info-num" id="info-num"></div>
+    <div class="info-name" id="info-name"></div>
+    <div class="info-meta"><span id="info-group"></span><span id="info-status"></span></div>
+  </aside>
+
+  <footer id="hints">
+    <span><b>▲▼</b> Kanal seç</span>
+    <span><b>◀▶</b> Kategori</span>
+    <span><b>OK</b> Tam ekran</span>
+    <span><b>0–9</b> Kanal no.</span>
+    <span><b>BACK</b> Çıkış</span>
+  </footer>
+
+  <!-- Full-screen channel banner -->
+  <div id="banner">
+    <div class="b-num" id="b-num"></div>
+    <div class="b-mono" id="b-mono"></div>
+    <div class="b-text">
+      <div class="b-name" id="b-name"></div>
+      <div class="b-meta"><span class="live">CANLI</span><span id="b-group"></span><span id="b-status"></span></div>
+    </div>
+    <div class="b-time" id="b-time"></div>
+  </div>
+
+  <div id="digits"></div>
+  <div id="toast"></div>
+</div>
+<script src="js/main.js"></script>
+</body>
+</html>
