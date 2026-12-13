@@ -1,0 +1,78 @@
+
+name: Merge Movies Into Turkish TV Playlist
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 6 * * *"
+
+permissions:
+  contents: write
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Get repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Download and merge movies
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from urllib.request import urlopen
+
+          playlist = Path("turkish-tv.m3u")
+          marker = "# AUTO-MOVIES-START"
+
+          original = playlist.read_text(encoding="utf-8")
+
+          # Remove the previous automatic movie section
+          if marker in original:
+              original = original.split(marker)[0].rstrip()
+
+          url = "https://biskyt.github.io/legalFreeIPTVplaylist/movies.m3u"
+
+          request = urlopen(url, timeout=90)
+          movies = request.read().decode("utf-8-sig")
+
+          if not movies.lstrip().startswith("#EXTM3U"):
+              raise RuntimeError("Movie playlist is not a valid M3U file")
+
+          entries = [
+              line.rstrip()
+              for line in movies.splitlines()
+              if line.strip() and line.strip() != "#EXTM3U"
+          ]
+
+          if not any(line.startswith("#EXTINF:") for line in entries):
+              raise RuntimeError("No movie entries found")
+
+          merged = (
+              original.rstrip()
+              + "\n\n"
+              + marker
+              + "\n"
+              + "\n".join(entries)
+              + "\n"
+          )
+
+          playlist.write_text(merged, encoding="utf-8")
+          print("Movie entries merged successfully!")
+
+          PY
+
+      - name: Save updated playlist
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add turkish-tv.m3u
+          if git diff --cached --quiet; then
+            echo "Playlist is already up to date"
+          else
+            git commit -m "Add free movie collection"
+            git push
+          fi
